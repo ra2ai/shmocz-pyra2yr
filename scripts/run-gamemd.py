@@ -178,12 +178,11 @@ def run_gamemd(a):
     os.environ["WINEPREFIX"] = str(a.wineprefix_dir.absolute())
     prepare_wine_prefix(a.wineprefix_dir)
     create_symlinks(a.instance_dir, a.game_data_dir, a.dll_directory)
-    cmdline = ["wine", a.spawner_name, "-SPAWN"]
     cwd = str(a.instance_dir.absolute())
     if a.syringe:
         run_syringe("gamemd.exe", cwd=cwd)
     else:
-        subprocess.run(cmdline, cwd=cwd)
+        subprocess.run(["wine", a.spawner_name, "-SPAWN"], cwd=cwd)
 
 
 # TODO: Help string
