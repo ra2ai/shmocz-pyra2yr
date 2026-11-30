@@ -179,6 +179,13 @@ def run_gamemd(a):
     prepare_wine_prefix(a.wineprefix_dir)
     create_symlinks(a.instance_dir, a.game_data_dir, a.dll_directory)
     cwd = str(a.instance_dir.absolute())
+
+    # Configure postmortem dump capture for Debug builds.
+    aedebug = r"HKLM\Software\Microsoft\Windows NT\CurrentVersion\AeDebug"
+    debugger = f'winedbg --minidump "Z:{cwd}/crash.mdmp" %ld %ld'
+    for name, value in [("Debugger", debugger), ("Auto", "1")]:
+        prun(["wine", "reg", "add", aedebug, "/v", name, "/d", value, "/f"], check=True)
+
     if a.syringe:
         run_syringe("gamemd.exe", cwd=cwd)
     else:
