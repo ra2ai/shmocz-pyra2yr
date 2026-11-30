@@ -1,3 +1,4 @@
+import json
 import subprocess
 import time
 import logging
@@ -5,7 +6,7 @@ from pathlib import Path
 from dataclasses import dataclass, field, fields
 from enum import Enum
 from yaml import dump
-from google.protobuf.json_format import MessageToJson
+from google.protobuf.json_format import MessageToJson, ParseDict, ParseError
 from ra2yrproto import commands_yr
 from pyra2yr.util import read_file, write_file
 from pyra2yr.docker import Docker, ComposeService
@@ -297,6 +298,7 @@ class MultiGameInstanceConfig:
     bind_host: str = None
     vnc_port: int = 5901
     novnc_port: int = 6081
+    ra2yrcpp_config: Path = None
 
     @property
     def compose_file(self):
@@ -320,6 +322,8 @@ class MultiGameInstanceConfig:
                 args[k] = ProtocolVersion[v]
             elif k == "scenario":
                 args[k] = ScenarioConfig.from_dict(v)
+            elif k == "ra2yrcpp_config" and v is None:
+                continue
             else:
                 args[k] = fld[k](v)
         return cls(**args)
@@ -456,13 +460,31 @@ class GameInstance:
         write_file(self.spawn_path, self.mcfg.to_ini(self.player_index))
 
     def generate_ra2yrcpp_config(self):
+        output = self.instance_dir / "ra2yrcpp.json"
+        if self.mcfg.ra2yrcpp_config is not None:
+            path = self.mcfg.project_directory / self.mcfg.ra2yrcpp_config
+            try:
+                config = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(config, dict):
+                    raise ValueError("Expected a JSON object in %s" % path)
+                if "port" in config:
+                    logging.warning("Ignoring port in %s; using ws_port %s", path, self.cfg.ws_port)
+                config["port"] = self.cfg.ws_port
+                ParseDict(config, commands_yr.Configuration())
+            except (OSError, ValueError, ParseError) as exc:
+                logging.warning("Cannot use %s: %s; using built-in defaults", path, exc)
+            else:
+                write_file(output, json.dumps(config, indent=2))
+                return
+
+        # Default configuration.
         C = commands_yr.Configuration(
             debug_log=False,
             allowed_hosts_regex=r"0.0.0.0|127.0.0.1|172..+",
             port=self.cfg.ws_port,
             log_filename="ra2yrcpp.log",
         )
-        write_file(self.instance_dir / "ra2yrcpp.json", MessageToJson(C))
+        write_file(output, MessageToJson(C))
 
     def prepare_instance_directory(self):
         if not self.instance_dir.exists():

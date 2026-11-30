@@ -1,9 +1,10 @@
+import json
 import runpy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
-from pyra2yr.game import get_compose_dict
+from pyra2yr.game import GameInstance, MultiGameInstanceConfig, get_compose_dict
 
 
 class RuntimeTest(TestCase):
@@ -45,3 +46,35 @@ class RuntimeTest(TestCase):
         self.assertIn("-rfbport=15902 ", services["vnc-1"]["command"])
         self.assertIn("--vnc localhost:15902 --listen 16082", services["novnc-1"]["command"])
         self.assertEqual(services["wm-1"]["environment"]["DISPLAY"], ":2")
+
+    def _ra2yrcpp_config_setup(self, tmp) -> tuple[GameInstance, Path, Path]:
+        game = GameInstance(MultiGameInstanceConfig.from_dict({
+            "project_directory": tmp,
+            "scenario": {"map_path": "unused"},
+            "players": [{"name": "p", "color": "Red", "side": 0, "location": 0, "ws_port": 14521}],
+            "ra2yrcpp_config": "shared.json",
+        }), 0)
+        game.instance_dir.mkdir(parents=True)
+        return game, Path(tmp) / "shared.json", game.instance_dir / "ra2yrcpp.json"
+
+    def test_ra2yrcpp_config_overrides_port(self):
+        with TemporaryDirectory() as tmp:
+            game, source, output = self._ra2yrcpp_config_setup(tmp)
+            source.write_text('{"singleStep": false, "port": 1}')
+            with self.assertLogs(level="WARNING") as logs:
+                game.generate_ra2yrcpp_config()
+            self.assertIn(f"Ignoring port in {source}; using ws_port 14521", logs.output[0])
+            self.assertEqual(json.loads(output.read_text()), {"singleStep": False, "port": 14521})
+
+    def test_ra2yrcpp_config_falls_back_to_defaults(self):
+        with TemporaryDirectory() as tmp:
+            game, source, output = self._ra2yrcpp_config_setup(tmp)
+            for content in (None, "{", "[]", '{"unknownField": true}'):
+                if content is not None:
+                    source.write_text(content)
+
+                with self.subTest(content=content), self.assertLogs(level="WARNING"):
+                    game.generate_ra2yrcpp_config()
+                    generated_config = json.loads(output.read_text())
+                    self.assertEqual(generated_config["logFilename"], "ra2yrcpp.log")
+                    self.assertEqual(generated_config["port"], 14521)
