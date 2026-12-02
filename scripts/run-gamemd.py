@@ -162,8 +162,9 @@ def run_syringe(program, cwd=None, timeout=20.0):
     deadline = dt.datetime.now() + dt.timedelta(seconds=timeout)
     while dt.datetime.now() < deadline:
         pid = find_pid(program)
-        if pid is None:
-            time.sleep(0.5)
+        if pid is not None:
+            break
+        time.sleep(0.5)
     if pid is None:
         raise RuntimeError("gamemd failed to launch")
     # Wait until process exits
