@@ -31,6 +31,16 @@ def popen(args, **kwargs):
 GAME_IMAGE = "shmocz/pyra2yr:latest"
 TUNNEL_IMAGE = "shmocz/pycncnettunnel:latest"
 VNC_IMAGE = "shmocz/vnc:latest"
+COMPOSE_FILENAME = "docker-compose.instance.yml"
+
+
+def teardown_project(project_directory: Path, *, output=None):
+    """Remove the project's containers and network using its generated Compose file."""
+    compose_file = Path(project_directory).resolve() / COMPOSE_FILENAME
+    if not compose_file.is_file():
+        raise FileNotFoundError(f"Missing Compose file: {compose_file}")
+    prun(Docker.compose([compose_file]) + ["down", "--remove-orphans", "-t", "1"],
+         check=True, timeout=30, stdout=output, stderr=output)
 
 
 def get_game_uid(compose_file: Path):
@@ -290,7 +300,7 @@ class MultiGameInstanceConfig:
 
     @property
     def compose_file(self):
-        return self.project_directory.resolve() / "docker-compose.instance.yml"
+        return self.project_directory.resolve() / COMPOSE_FILENAME
 
     def __post_init__(self):
         for k in ["color", "location", "name"]:
@@ -429,7 +439,7 @@ class GameInstance:
         self.map_path = self.instance_dir / "spawnmap.ini"
         self.spawn_path = self.instance_dir / "spawn.ini"
         self.wineprefix_dir = self.instance_dir / ".wine"
-        self._container_name = f"game-{self.player_index}"
+        self._container_name = f"{Docker.project_name(project)}-game-{self.player_index}"
         self._proc: subprocess.Popen = None
         if not self.cfg.backend:
             self.cfg.backend = self.mcfg.backend
@@ -585,7 +595,9 @@ class Game:
             vnc_port=self.cfg.vnc_port,
             novnc_port=self.cfg.novnc_port,
         )
-        write_file(c, dump(D, Dumper=Dumper))
+        tmp = c.with_suffix(".tmp")
+        write_file(tmp, dump(D, Dumper=Dumper))
+        tmp.replace(c)
         base_services = [k for k in D["services"] if k != "game"]
         # TODO: report base service failures that occur after startup.
         prun(Docker.up(base_services, compose_files=[c]), check=True, timeout=90)
@@ -594,10 +606,9 @@ class Game:
             g.start(uid=uid)
 
     def stop(self):
-        """Stop all game instances."""
+        """Tear down the Compose project and reap its local clients."""
         try:
-            prun(["docker", "compose", "-f", self.cfg.compose_file, "down", "--remove-orphans", "-t", "1"],
-                 check=True, timeout=30)
+            teardown_project(self.cfg.project_directory)
         finally:
             for g in self.games:
                 g.reap()
