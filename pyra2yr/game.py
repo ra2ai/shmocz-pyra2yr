@@ -235,8 +235,8 @@ class PlayerEntry:
     name: str
     color: Color
     side: int
-    location: int
     index: int
+    location: int = -1  # Negative location: game auto picks the starting waypoint.
     is_host: bool = False
     is_observer: bool = False
     ai_difficulty: int = -1
@@ -244,6 +244,7 @@ class PlayerEntry:
     ws_port: int = -1
     disable_chat: bool = False
     backend: str = None
+    team: str | None = None
 
     def __post_init__(self):
         if self.port <= 0:
@@ -314,9 +315,13 @@ class MultiGameInstanceConfig:
         return self.project_directory.resolve() / COMPOSE_FILENAME
 
     def __post_init__(self):
-        for k in ["color", "location", "name"]:
+        for k in ["color", "name"]:
             if len(set(getattr(p, k) for p in self.players)) != len(self.players):
                 raise RuntimeError(f'Duplicate player attribute: "{k}"')
+        # SpawnLocations sanity check.
+        fixed_locations = [p.location for p in self.players if p.location >= 0]
+        if len(set(fixed_locations)) != len(fixed_locations):
+            raise RuntimeError('Duplicate player attribute: "location"')
 
     @classmethod
     def from_dict(cls, d):
@@ -341,30 +346,42 @@ class MultiGameInstanceConfig:
         return f"[{name}]\n" + "\n".join(f"{k}={v}" for k, v in x)
 
     def others_sections(self, player_index: int):
-        oo = [
+        """With a "self.players" [Alice, Bob], Alice's [Other1] is Bob, and Bob's
+        [Other1] is Alice. Numbering after excluding the local player and built-in AIs.
+        """
+        other_human_players = [
             p for p in self.players if p.ai_difficulty < 0 and p.index != player_index
         ]
         res = []
-        for o in oo:
-            pv = self.player_values(o) + [("Ip", self.tunnel_address)]
-            res.append(self.kv_to_string(f"Other{o.index + 1}", pv))
+        for other_number, player in enumerate(other_human_players, 1):
+            pv = self.player_values(player) + [("Ip", self.tunnel_address)]
+            res.append(self.kv_to_string(f"Other{other_number}", pv))
         return "\n\n".join(res)
 
     def player_values(self, p: PlayerEntry):
         kmap = [
             ("Name", "name"),
-            ("Side", "side"),
             ("IsSpectator", "is_observer"),
             ("Port", "port"),
             ("DisableChat", "disable_chat"),
         ]
         return [(k, getattr(p, v)) for k, v in kmap if getattr(p, v)] + [
-            ("Color", p.color.value)
+            # "getattr" ignores keys that have falsy values, but the following
+            # fields can be 0 and be valid values.
+            ("Side", p.side),
+            ("Color", p.color.value),
         ]
 
     def to_ini(self, player_index: int):
         player = next(p for p in self.players if p.index == player_index)
         ai_players = [p for p in self.players if p.ai_difficulty > -1]
+        # The game uses this order for Multi1, Multi2, ... in sections on every client:
+        # client players (including observers) first, sorted by ascending color value,
+        # then built-in AIs in the order they appear in "self.players".
+        client_players = sorted(
+            (p for p in self.players if p.ai_difficulty < 0), key=lambda p: p.color.value
+        )
+        houses = client_players + ai_players
         S = self.scenario
         main_section_values = [
             ("Credits", S.start_credits),
@@ -389,7 +406,7 @@ class MultiGameInstanceConfig:
             ("Crates", S.crates),
             ("AlliesAllowed", S.allies_allowed),
             ("MultiEngineer", S.multi_engineer),
-            ("BridgeDestory", S.bridges_destroyable),
+            ("BridgeDestroy", S.bridges_destroyable),
             ("BuildOffAlly", S.build_off_ally),
             ("AutoSaveInterval", 0),
         ]
@@ -399,34 +416,50 @@ class MultiGameInstanceConfig:
         res = []
         res.append(self.kv_to_string("Settings", main_section_values))
         res.append(self.others_sections(player_index))
-        res.append(
-            self.kv_to_string(
-                "SpawnLocations",
-                [(f"Multi{p.index + 1}", p.location) for p in self.players],
-            )
-        )
+        spectators = [
+            (f"Multi{i}", True) for i, p in enumerate(client_players, 1) if p.is_observer
+        ]
+        if spectators:
+            res.append(self.kv_to_string("IsSpectator", spectators))
+        ally_keys = ("One", "Two", "Three", "Four", "Five", "Six", "Seven")
+        for index, p in enumerate(houses):
+            if p.team is None:
+                continue
+            allies = [i for i, other in enumerate(houses) if i != index and other.team == p.team]
+            if allies:
+                # Section numbers start at 1; HouseAlly values are 0-based house indices.
+                res.append(self.kv_to_string(
+                    f"Multi{index + 1}_Alliances",
+                    [(f"HouseAlly{key}", ally) for key, ally in zip(ally_keys, allies)],
+                ))
+        locations = [
+            (f"Multi{i}", p.location) for i, p in enumerate(houses, 1) if p.location >= 0
+        ]
+        if locations:
+            res.append(self.kv_to_string("SpawnLocations", locations))
         res.append(
             self.kv_to_string(
                 "Tunnel", [("Ip", self.tunnel_address), ("Port", self.tunnel_port)]
             )
         )
         if ai_players:
+            ai_houses = list(enumerate(ai_players, len(client_players) + 1))
             res.append(
                 self.kv_to_string(
                     "HouseHandicaps",
-                    [(f"Multi{x.index + 1}", f"{x.ai_difficulty}") for x in ai_players],
+                    [(f"Multi{house_number}", p.ai_difficulty) for house_number, p in ai_houses],
                 )
             )
             res.append(
                 self.kv_to_string(
                     "HouseCountries",
-                    [(f"Multi{x.index + 1}", f"{x.side}") for x in ai_players],
+                    [(f"Multi{house_number}", p.side) for house_number, p in ai_houses],
                 )
             )
             res.append(
                 self.kv_to_string(
                     "HouseColors",
-                    [(f"Multi{x.index + 1}", f"{x.color.value}") for x in ai_players],
+                    [(f"Multi{house_number}", p.color.value) for house_number, p in ai_houses],
                 )
             )
         return "\n\n".join(res) + "\n"

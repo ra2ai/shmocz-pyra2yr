@@ -1,6 +1,7 @@
 import json
 import runpy
 import subprocess
+from configparser import ConfigParser
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -195,3 +196,58 @@ class RuntimeTest(TestCase):
                     self.assertEqual(game.ws_host_ports, {0: host_port})
                     self.assertEqual(game.human_players[0].ws_port, 14521)
                 run.reset_mock()
+
+    def test_spawn_settings_on_both_clients(self):
+        # The normal AI is first in the roster, but human houses are numbered first, by color.
+        cfg = MultiGameInstanceConfig.from_dict({
+            "scenario": {"map_path": "unused", "bridges_destroyable": False},
+            "players": [
+                # Multi3: built-in AI players come after all non-built-in AI players.
+                {"name": "normal AI", "color": "Red", "side": 2, "location": 0, "ai_difficulty": 1},
+                # Multi2: the value of Color.Blue is 2.
+                {"name": "watch", "color": "Blue", "side": 0, "location": -1, "is_observer": True},
+                # Multi1: the value of Color.Yellow is 0.
+                {"name": "human", "color": "Yellow", "side": 3},
+            ],
+        })
+        # Each spawn.ini stores the local player's fields in [Settings].
+        # In the human's INI, "watch" is the only other client, so its fields go in [Other1];
+        # while in the observer's INI, the human is the only other client, so its fields go in [Other1].
+        for player_index, watch_section in ((1, "Settings"), (2, "Other1")):
+            with self.subTest(local_player=player_index):
+                spawn_ini = ConfigParser()
+                spawn_ini.optionxform = str
+                spawn_ini.read_string(cfg.to_ini(player_index))
+
+                # [IsSpectator] Multi2=True
+                self.assertEqual(dict(spawn_ini["IsSpectator"]), {"Multi2": "True"})
+                # watch: [Settings] IsSpectator=True
+                # human: [Other1] IsSpectator=True
+                self.assertTrue(spawn_ini.getboolean(watch_section, "IsSpectator"))
+                # Country 0 and BridgeDestroy=False are explicit settings, not missing values.
+                # watch: [Settings] Side=0
+                # human: [Other1] Side=0
+                self.assertEqual(spawn_ini.getint(watch_section, "Side"), 0)
+                self.assertFalse(spawn_ini.getboolean("Settings", "BridgeDestroy"))
+                self.assertNotIn("BridgeDestory", spawn_ini["Settings"])
+                # Only the normal AI reserves a waypoint; both -1 and omission mean random.
+                self.assertEqual(dict(spawn_ini["SpawnLocations"]), {"Multi3": "0"})
+
+    def test_fixed_starts_must_be_unique_but_random_starts_can_repeat(self):
+        players = [{"name": c, "color": c, "side": 0, "location": -1} for c in ("Red", "Blue")]
+        scenario = {"map_path": "unused"}
+        cfg = MultiGameInstanceConfig.from_dict({"scenario": scenario, "players": players})
+
+        spawn_ini = ConfigParser()
+        spawn_ini.optionxform = str
+        spawn_ini.read_string(cfg.to_ini(0))
+
+        self.assertNotIn("SpawnLocations", spawn_ini)
+        self.assertNotIn("IsSpectator", spawn_ini)
+        self.assertTrue(spawn_ini.getboolean("Settings", "BridgeDestroy"))
+
+        # Two random starts reserve nothing; two requests for waypoint 0 conflict.
+        for p in players:
+            p["location"] = 0
+        with self.assertRaisesRegex(RuntimeError, "location"):
+            MultiGameInstanceConfig.from_dict({"scenario": scenario, "players": players})
