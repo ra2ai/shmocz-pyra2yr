@@ -166,3 +166,32 @@ class RuntimeTest(TestCase):
                 self.assertEqual(run.call_args.args[0], prefix + ["down", "--remove-orphans", "-t", "1"])
                 run.reset_mock()
                 popen.reset_mock()
+
+    def test_batch_ports_publish_only_websockets(self):
+        services = get_compose_dict([14521, 14522], "game", dynamic_ws_ports=True,
+                                    separate_vnc_desktop=True)["services"]
+        self.assertEqual(services["tunnel"]["ports"], ["127.0.0.1::14521", "127.0.0.1::14522"])
+        for name, service in services.items():
+            if name != "tunnel":
+                self.assertNotIn("ports", service)
+                self.assertEqual(service["network_mode"], "service:tunnel")
+
+    @patch("pyra2yr.game.GameInstance.start")
+    @patch("pyra2yr.game.get_game_uid", return_value=1000)
+    @patch("pyra2yr.game.prun")
+    def test_batch_discovers_websocket_port_in_its_own_project(self, run, _uid, _start):
+        with TemporaryDirectory() as tmp:
+            for n in (1, 2):
+                cfg = self._attempt_config(tmp, n)
+                cfg.dynamic_ws_ports = True
+                host_port = 40000 + n
+                run.return_value.stdout = f"127.0.0.1:{host_port}\n"
+                with Game(cfg) as game:
+                    name = Docker.project_name(cfg.project_directory)
+                    run.assert_any_call(
+                        ["docker", "compose", "-p", name, "-f", cfg.compose_file, "port", "tunnel", 14521],
+                        check=True, capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertEqual(game.ws_host_ports, {0: host_port})
+                    self.assertEqual(game.human_players[0].ws_port, 14521)
+                run.reset_mock()

@@ -76,7 +76,7 @@ class ComposeService:
     command: str = None
     network_mode: str = None
     user: str = None
-    ports: list[int] = field(default_factory=list)
+    ports: list[str] = field(default_factory=list)
     depends_on: list[str] = field(default_factory=list)
     environment: dict[str, str] = field(default_factory=dict)
     stop_signal: str = None
