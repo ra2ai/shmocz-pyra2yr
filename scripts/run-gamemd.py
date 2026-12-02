@@ -156,8 +156,10 @@ def find_pid(program_name):
         return None
 
 
-def run_syringe(program, cwd=None, timeout=20.0):
-    cmdline = ["wine", "Syringe.exe", program + " ", "-SPAWN", "-CD", "-LOG"]
+def run_syringe(program, cwd=None, timeout=20.0, cpu_slot=0):
+    # Ares pins every process to CPU 0 by default. Give each seat one Wine CPU.
+    cpu = cpu_slot % min(32, len(os.sched_getaffinity(0)))
+    cmdline = ["wine", "Syringe.exe", program + " ", "-SPAWN", "-CD", "-LOG", f"-AFFINITY:{1 << cpu}"]
     subprocess.run(cmdline, cwd=cwd)
     deadline = dt.datetime.now() + dt.timedelta(seconds=timeout)
     while dt.datetime.now() < deadline:
@@ -188,7 +190,7 @@ def run_gamemd(a):
         prun(["wine", "reg", "add", aedebug, "/v", name, "/d", value, "/f"], check=True)
 
     if a.syringe:
-        run_syringe("gamemd.exe", cwd=cwd)
+        run_syringe("gamemd.exe", cwd=cwd, cpu_slot=a.cpu_slot)
     else:
         subprocess.run(["wine", a.spawner_name, "-SPAWN"], cwd=cwd)
 
@@ -205,6 +207,7 @@ def parse_args():
     a.add_argument("--dll-directory", type=Path, help="Overlay top-level DLLs for this instance")
     a.add_argument("-s", "--spawner-name", type=str)
     a.add_argument("-S", "--syringe", help="Use syringe", action="store_true")
+    a.add_argument("--cpu-slot", type=int, default=0, help="Seat index for Ares CPU affinity")
     a.set_defaults(func=run_gamemd)
     return a.parse_args()
 

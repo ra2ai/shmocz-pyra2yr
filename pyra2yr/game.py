@@ -519,7 +519,7 @@ class GameInstance:
             self.mcfg.spawner_name,
         ]
         if self.mcfg.use_syringe:
-            cmd.append("--syringe")
+            cmd.extend(["--syringe", "--cpu-slot", str(self.player_index)])
 
         volumes = [(self.mcfg.game_data_directory.resolve(), f"{self.mcfg.docker_game_data}:ro")]
         if self.mcfg.dll_directory is not None:
