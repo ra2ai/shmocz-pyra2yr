@@ -1,8 +1,10 @@
 import json
 import runpy
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import Mock
 
 from pyra2yr.game import GameInstance, MultiGameInstanceConfig, get_compose_dict
 
@@ -78,3 +80,14 @@ class RuntimeTest(TestCase):
                     generated_config = json.loads(output.read_text())
                     self.assertEqual(generated_config["logFilename"], "ra2yrcpp.log")
                     self.assertEqual(generated_config["port"], 14521)
+
+    def test_reap_kills_stalled_client_with_bounded_waits(self):
+        with TemporaryDirectory() as tmp:
+            game, _, _ = self._ra2yrcpp_config_setup(tmp)
+            game._proc = Mock()
+            game._proc.wait.side_effect = [subprocess.TimeoutExpired("compose", 2), 0]
+            # Sequence: wait, kill, wait
+            game.reap()
+            game._proc.kill.assert_called_once_with()
+            # Called twice with a timeout of 2 seconds each time.
+            self.assertEqual([c.kwargs for c in game._proc.wait.call_args_list], [{"timeout": 2}, {"timeout": 2}])

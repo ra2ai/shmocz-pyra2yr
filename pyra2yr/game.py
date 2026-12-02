@@ -1,6 +1,5 @@
 import json
 import subprocess
-import time
 import logging
 from pathlib import Path
 from dataclasses import dataclass, field, fields
@@ -16,18 +15,6 @@ try:
     from yaml import CDumper as Dumper
 except ImportError:
     from yaml import Dumper
-
-
-def try_fn(fn, retry_interval=2.0, tries=3):
-    for _ in range(tries):
-        try:
-            r = fn()
-            return r
-        except KeyboardInterrupt as e:
-            raise e
-        except Exception:
-            time.sleep(retry_interval)
-    raise RuntimeError("Timeout")
 
 
 def prun(args, **kwargs):
@@ -60,6 +47,7 @@ def get_game_uid(compose_file: Path):
             ),
             check=True,
             capture_output=True,
+            timeout=60,
         ).stdout.strip()
     )
 
@@ -554,8 +542,19 @@ class GameInstance:
             raise RuntimeError(f"Unknown backend: {self.cfg.backend}")
 
     def stop(self):
-        prun(["docker", "stop", self._container_name])
-        self.wait()
+        if self._proc:
+            try:
+                prun(["docker", "stop", "-t", "1", self._container_name], check=True, timeout=10)
+            finally:
+                self.reap()
+
+    def reap(self):
+        if self._proc:
+            try:
+                self._proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+                self._proc.wait(timeout=2)
 
     def wait(self):
         if self._proc:
@@ -567,7 +566,6 @@ class Game:
         self.cfg = cfg
         self.human_players = [p for p in cfg.players if p.ai_difficulty < 0]
         self.games = [GameInstance(cfg, c.index) for c in self.human_players]
-        self._proc: subprocess.Popen = None
 
     def start(self):
         """Start the main game."""
@@ -589,32 +587,20 @@ class Game:
         )
         write_file(c, dump(D, Dumper=Dumper))
         base_services = [k for k in D["services"] if k != "game"]
-        # TODO(shmocz): monitor in separate thread for errors
-        self._proc = popen(
-            Docker.up(
-                base_services,
-                compose_files=[c],
-            )
-        )
-        # hack to wait until tunnel service has started
-        try_fn(
-            lambda: prun(
-                ["docker", "compose", "-f", c, "exec", "tunnel", "ls", "-l"], check=True
-            )
-        )
+        # TODO: report base service failures that occur after startup.
+        prun(Docker.up(base_services, compose_files=[c]), check=True, timeout=90)
         uid = get_game_uid(c)
         for g in self.games:
             g.start(uid=uid)
 
     def stop(self):
         """Stop all game instances."""
-        prun(["docker", "compose", "-f", self.cfg.compose_file, "down", "--remove-orphans", "-t", "1"])
-        if self._proc is not None:
-            self._proc.kill()
-            self._proc.wait()
-        for g in self.games:
-            g.stop()
-        self.wait()
+        try:
+            prun(["docker", "compose", "-f", self.cfg.compose_file, "down", "--remove-orphans", "-t", "1"],
+                 check=True, timeout=30)
+        finally:
+            for g in self.games:
+                g.reap()
 
     def wait(self):
         """Wait for game to exit."""
