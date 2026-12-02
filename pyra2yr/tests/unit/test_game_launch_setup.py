@@ -4,9 +4,17 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from pyra2yr.game import GameInstance, MultiGameInstanceConfig, get_compose_dict
+from pyra2yr.docker import Docker
+from pyra2yr.game import (
+    COMPOSE_FILENAME,
+    Game,
+    GameInstance,
+    MultiGameInstanceConfig,
+    get_compose_dict,
+    teardown_project,
+)
 
 
 class RuntimeTest(TestCase):
@@ -91,3 +99,70 @@ class RuntimeTest(TestCase):
             game._proc.kill.assert_called_once_with()
             # Called twice with a timeout of 2 seconds each time.
             self.assertEqual([c.kwargs for c in game._proc.wait.call_args_list], [{"timeout": 2}, {"timeout": 2}])
+
+    @patch("pyra2yr.game.prun")
+    def test_teardown_uses_project_compose_file(self, run):
+        with TemporaryDirectory() as tmp:
+            project = Path(tmp) / "first" / "!!!"
+            project.mkdir(parents=True)
+            alias = Path(tmp) / "alias"
+            alias.symlink_to(project)
+            name = Docker.project_name(project)
+            self.assertRegex(name, r"^[a-z0-9][a-z0-9_-]*$")
+            self.assertNotEqual(Docker.project_name(Path(tmp) / "second" / "!!!"), name)
+            compose_file = project / COMPOSE_FILENAME
+            compose_file.touch()
+            self.assertEqual(Docker.compose([alias / COMPOSE_FILENAME])[3], name)
+
+            teardown_project(alias, output=subprocess.DEVNULL)
+            run.assert_called_once_with(
+                ["docker", "compose", "-p", name, "-f", compose_file, "down", "--remove-orphans", "-t", "1"],
+                check=True, timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+
+    @patch("pyra2yr.game.GameInstance.start")
+    @patch("pyra2yr.game.prun")
+    def test_game_stop_rejects_deleted_compose_file(self, run, _start):
+        with TemporaryDirectory() as tmp:
+            instance, _, _ = self._ra2yrcpp_config_setup(tmp)
+            game = Game(instance.mcfg)
+            run.return_value.stdout = b"1000"
+            with patch.object(game.games[0], "reap") as reap:
+                with self.assertRaises(FileNotFoundError) as error, game:
+                    game.cfg.compose_file.unlink()
+                    run.reset_mock()
+                self.assertIn(str(game.cfg.compose_file), str(error.exception))
+                run.assert_not_called()
+                reap.assert_called_once_with()
+
+    def _attempt_config(self, tmp, n):
+        project = Path(tmp) / str(n) / "Same Attempt"
+        project.mkdir(parents=True)
+        return MultiGameInstanceConfig.from_dict({
+            "project_directory": project,
+            "scenario": {"map_path": "unused"}, "game_data_directory": Path(tmp) / "data",
+            "players": [{"name": "p", "color": "Red", "side": 0, "location": 0, "ws_port": 14521}],
+        })
+
+    @patch("pyra2yr.game.GameInstance.prepare_instance_directory")
+    @patch("pyra2yr.game.popen")
+    @patch("pyra2yr.game.prun")
+    def test_attempt_launch_and_teardown_are_scoped(self, run, popen, _prepare):
+        run.return_value.stdout = b"1000"
+        with TemporaryDirectory() as tmp:
+            for n in (1, 2):
+                cfg = self._attempt_config(tmp, n)
+                name = Docker.project_name(cfg.project_directory)
+                prefix = ["docker", "compose", "-p", name, "-f", cfg.compose_file]
+                with Game(cfg):
+                    popen.assert_called_once()
+                    cmd = popen.call_args.args[0]
+                    self.assertEqual(cmd[:7], prefix + ["run"])
+                    self.assertIn(f"--name={name}-game-0", cmd)
+                self.assertEqual([c.args[0][:7] for c in run.call_args_list],
+                                 [prefix + [op] for op in ("up", "run", "down")])
+                for call in run.call_args_list:
+                    self.assertGreater(call.kwargs["timeout"], 0)
+                self.assertEqual(run.call_args.args[0], prefix + ["down", "--remove-orphans", "-t", "1"])
+                run.reset_mock()
+                popen.reset_mock()

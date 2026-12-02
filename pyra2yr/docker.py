@@ -1,12 +1,22 @@
 from dataclasses import dataclass, field, asdict
+from hashlib import sha256
+from os import fsencode
+from pathlib import Path
+import re
 
 
 class Docker:
     @classmethod
-    def _common(cls, compose_files):
+    def project_name(cls, project_directory):
+        directory = Path(project_directory).resolve()
+        prefix = re.sub(r"[^a-z0-9_-]", "", directory.name.lower()).lstrip("_-")[:32] or "game"
+        return f"{prefix}-{sha256(fsencode(directory)).hexdigest()[:16]}"
+
+    @classmethod
+    def compose(cls, compose_files):
         if not compose_files:
             raise ValueError("At least one Compose file is required")
-        r = ["docker", "compose"]
+        r = ["docker", "compose", "-p", cls.project_name(Path(compose_files[0]).parent)]
         for c in compose_files:
             r.extend(["-f", c])
         return r
@@ -22,7 +32,7 @@ class Docker:
         env=None,
         volumes=None,
     ):
-        r = cls._common(compose_files)
+        r = cls.compose(compose_files)
         r.extend(["run", "--rm", "-T", "--pull", "never"])
         if uid is not None:
             r.extend(["-u", f"{uid}:{uid}"])
@@ -40,7 +50,7 @@ class Docker:
 
     @classmethod
     def exec(cls, cmd, service, compose_files, uid=None, env=None):
-        r = cls._common(compose_files)
+        r = cls.compose(compose_files)
         r.extend(["exec", "-T"])
         if uid:
             r.extend(["-u", f"{uid}:{uid}"])
@@ -53,7 +63,7 @@ class Docker:
 
     @classmethod
     def up(cls, services, compose_files):
-        r = cls._common(compose_files)
+        r = cls.compose(compose_files)
         r.extend(["up", "--wait", "--pull", "never"])
         r.extend(services)
         return r
