@@ -74,6 +74,7 @@ def get_compose_dict(
     tunnel_image: str = TUNNEL_IMAGE,
     vnc_image: str = VNC_IMAGE,
     bind_host: str = None,
+    dynamic_ws_ports: bool = False,
 ) -> dict:
     """Generate docker-compose dict for game instances.
 
@@ -89,6 +90,8 @@ def get_compose_dict(
         Docker image shared by VNC, noVNC, and the window manager
     bind_host : str
         Optional host address for all published ports (for example, 127.0.0.1)
+    dynamic_ws_ports : bool
+        Batch mode: publish only WebSockets on ephemeral loopback ports.
     vnc_port : int
         Base VNC port (by default, 5901 for display :1)
     novnc_port : int
@@ -175,13 +178,20 @@ def get_compose_dict(
             f"All ports must be unique and positive numbers. Got: {ports}"
         )
 
+    if dynamic_ws_ports:
+        # Leave the host port empty so Docker assigns one for each WebSocket.
+        published_ports = [f"127.0.0.1::{ws_port}" for ws_port in ws_ports]
+    else:
+        host_prefix = f"{bind_host}:" if bind_host else ""
+        published_ports = [f"{host_prefix}{port}:{port}" for port in ports]
+
     services.extend([
         ComposeService(
             "tunnel",
             tunnel_image,
             command=f"pycncnettunnel --port {int(tunnel_port)} --duration {int(tunnel_duration)}",
             stop_signal="SIGKILL",
-            ports=[f"{bind_host}:{p}:{p}" if bind_host else f"{p}:{p}" for p in ports],
+            ports=published_ports,
         ),
         ComposeService(
             "game",
@@ -297,6 +307,7 @@ class MultiGameInstanceConfig:
     vnc_port: int = 5901
     novnc_port: int = 6081
     ra2yrcpp_config: Path = None
+    dynamic_ws_ports: bool = False
 
     @property
     def compose_file(self):
@@ -570,6 +581,8 @@ class Game:
         self.human_players = [p for p in cfg.players if p.ai_difficulty < 0]
         self.games = [GameInstance(cfg, c.index) for c in self.human_players]
 
+        self.ws_host_ports = {p.index: p.ws_port for p in self.human_players}
+
     def start(self):
         """Start the main game."""
         # This needs to be generated dynamically to properly set port numbers
@@ -587,6 +600,7 @@ class Game:
             bind_host=self.cfg.bind_host,
             vnc_port=self.cfg.vnc_port,
             novnc_port=self.cfg.novnc_port,
+            dynamic_ws_ports=self.cfg.dynamic_ws_ports,
         )
         tmp = c.with_suffix(".tmp")
         write_file(tmp, dump(D, Dumper=Dumper))
@@ -594,6 +608,15 @@ class Game:
         base_services = [k for k in D["services"] if k != "game"]
         # TODO: report base service failures that occur after startup.
         prun(Docker.up(base_services, compose_files=[c]), check=True, timeout=90)
+        if self.cfg.dynamic_ws_ports:
+            for player in self.human_players:
+                result = prun(Docker.compose([c]) + ["port", "tunnel", player.ws_port],
+                              check=True, capture_output=True, text=True, timeout=10)
+                host, port_text = result.stdout.strip().rsplit(":", 1)
+                host_port = int(port_text)
+                if host != "127.0.0.1" or not 1 <= host_port <= 65535:
+                    raise RuntimeError(f"Unexpected WebSocket mapping: {result.stdout!r}")
+                self.ws_host_ports[player.index] = host_port
         uid = get_game_uid(c)
         for g in self.games:
             g.start(uid=uid)
