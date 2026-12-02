@@ -181,7 +181,7 @@ def get_compose_dict(
         ComposeService(
             "tunnel",
             tunnel_image,
-            command=f"pycncnettunnel --duration {int(tunnel_duration)}",
+            command=f"pycncnettunnel --port {int(tunnel_port)} --duration {int(tunnel_duration)}",
             stop_signal="SIGKILL",
             ports=[f"{bind_host}:{p}:{p}" if bind_host else f"{p}:{p}" for p in ports],
         ),
