@@ -107,7 +107,7 @@ def create_symlinks(instance_dir: Path, game_data_dir: Path, dll_directory=None)
     #     mklink(instance_dir / p, (self.game_data_dir / p).absolute())
 
 
-def registry_commands():
+def registry_commands(wine_desktop_resolution: str):
     items = {
         r"HKEY_CURRENT_USER\Software\Wine\DllOverrides": [
             ("ddraw", "native,builtin"),
@@ -120,19 +120,20 @@ def registry_commands():
             )
         ],
         r"HKEY_CURRENT_USER\Software\Wine\Explorer": [("Desktop", "Default")],
-        r"HKEY_CURRENT_USER\Software\Wine\Explorer\Desktops": [("Default", "1024x768")],
+        r"HKEY_CURRENT_USER\Software\Wine\Explorer\Desktops": [("Default", wine_desktop_resolution)],
     }
     for k, v in items.items():
         for key, value in v:
             yield ["wine", "reg", "add", k, "/v", key, "/d", value]
 
 
-def prepare_wine_prefix(wineprefix_dir: Path):
+def prepare_wine_prefix(wineprefix_dir: Path, wine_desktop_resolution: str):
     if wineprefix_dir.exists():
+        logging.info("Reusing existing Wine prefix %s; keeping its desktop resolution", wineprefix_dir)
         return
     cmds = (
         [["wineboot", "-ik"]]
-        + list(registry_commands())
+        + list(registry_commands(wine_desktop_resolution))
         + [["wineboot", "-s"], ["wineserver", "-w"]]
     )
     try:
@@ -179,7 +180,7 @@ def run_syringe(program, cwd=None, timeout=20.0, cpu_slot=0):
 
 def run_gamemd(a):
     os.environ["WINEPREFIX"] = str(a.wineprefix_dir.absolute())
-    prepare_wine_prefix(a.wineprefix_dir)
+    prepare_wine_prefix(a.wineprefix_dir, a.wine_desktop_resolution)
     create_symlinks(a.instance_dir, a.game_data_dir, a.dll_directory)
     cwd = str(a.instance_dir.absolute())
 
@@ -208,6 +209,8 @@ def parse_args():
     a.add_argument("-s", "--spawner-name", type=str)
     a.add_argument("-S", "--syringe", help="Use syringe", action="store_true")
     a.add_argument("--cpu-slot", type=int, default=0, help="Seat index for Ares CPU affinity")
+    a.add_argument("--wine-desktop-resolution", default="1024x768",
+                   help="Wine desktop size for new prefixes in WIDTHxHEIGHT pixels, 1024x768 by default")
     a.set_defaults(func=run_gamemd)
     return a.parse_args()
 

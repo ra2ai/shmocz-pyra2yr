@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 import logging
 from pathlib import Path
@@ -32,6 +33,8 @@ GAME_IMAGE = "shmocz/pyra2yr:latest"
 TUNNEL_IMAGE = "shmocz/pycncnettunnel:latest"
 VNC_IMAGE = "shmocz/vnc:latest"
 COMPOSE_FILENAME = "docker-compose.instance.yml"
+DEFAULT_VNC_RESOLUTION = "1280x1024"
+DEFAULT_WINE_DESKTOP_RESOLUTION = "1024x768"
 
 
 def teardown_project(project_directory: Path, *, output=None):
@@ -75,6 +78,7 @@ def get_compose_dict(
     vnc_image: str = VNC_IMAGE,
     bind_host: str = None,
     dynamic_ws_ports: bool = False,
+    vnc_resolution: str = DEFAULT_VNC_RESOLUTION,
 ) -> dict:
     """Generate docker-compose dict for game instances.
 
@@ -150,7 +154,7 @@ def get_compose_dict(
                         "-SecurityTypes None -AcceptSetDesktopSize=off'"
                     ),
                     network_mode="service:tunnel",
-                    environment={"RESOLUTION": "1280x1024"},
+                    environment={"RESOLUTION": vnc_resolution},
                 ),
                 ComposeService(
                     novnc_name,
@@ -309,6 +313,8 @@ class MultiGameInstanceConfig:
     novnc_port: int = 6081
     ra2yrcpp_config: Path = None
     dynamic_ws_ports: bool = False
+    vnc_resolution: str = DEFAULT_VNC_RESOLUTION
+    wine_desktop_resolution: str = DEFAULT_WINE_DESKTOP_RESOLUTION
 
     @property
     def compose_file(self):
@@ -322,6 +328,10 @@ class MultiGameInstanceConfig:
         fixed_locations = [p.location for p in self.players if p.location >= 0]
         if len(set(fixed_locations)) != len(fixed_locations):
             raise RuntimeError('Duplicate player attribute: "location"')
+
+        for k in ["vnc_resolution", "wine_desktop_resolution"]:
+            if not re.fullmatch(r"[1-9][0-9]*x[1-9][0-9]*", getattr(self, k)):
+                raise RuntimeError(f"{k} must be WIDTHxHEIGHT (for example, 1920x1080)")
 
     @classmethod
     def from_dict(cls, d):
@@ -550,6 +560,8 @@ class GameInstance:
             self.mcfg.docker_game_data,
             "-s",
             self.mcfg.spawner_name,
+            "--wine-desktop-resolution",
+            self.mcfg.wine_desktop_resolution,
         ]
         if self.mcfg.use_syringe:
             cmd.extend(["--syringe", "--cpu-slot", str(self.player_index)])
@@ -634,6 +646,7 @@ class Game:
             vnc_port=self.cfg.vnc_port,
             novnc_port=self.cfg.novnc_port,
             dynamic_ws_ports=self.cfg.dynamic_ws_ports,
+            vnc_resolution=self.cfg.vnc_resolution,
         )
         tmp = c.with_suffix(".tmp")
         write_file(tmp, dump(D, Dumper=Dumper))

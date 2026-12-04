@@ -49,11 +49,13 @@ class RuntimeTest(TestCase):
     def test_second_desktop_uses_its_own_display_and_ports(self):
         services = get_compose_dict(
             [14521, 14522], "local/game", vnc_port=15901, novnc_port=16081,
-            separate_vnc_desktop=True,
+            separate_vnc_desktop=True, vnc_resolution="1600x900",
         )["services"]
         self.assertIn("15902:15902", services["tunnel"]["ports"])
         self.assertIn("16082:16082", services["tunnel"]["ports"])
         self.assertIn("Xvnc :2 ", services["vnc-1"]["command"])
+        for seat in ("vnc-0", "vnc-1"):
+            self.assertEqual(services[seat]["environment"]["RESOLUTION"], "1600x900")
         self.assertIn("-rfbport=15902 ", services["vnc-1"]["command"])
         self.assertIn("--vnc localhost:15902 --listen 16082", services["novnc-1"]["command"])
         self.assertEqual(services["wm-1"]["environment"]["DISPLAY"], ":2")
@@ -143,6 +145,7 @@ class RuntimeTest(TestCase):
             "project_directory": project,
             "scenario": {"map_path": "unused"}, "game_data_directory": Path(tmp) / "data",
             "players": [{"name": "p", "color": "Red", "side": 0, "location": 0, "ws_port": 14521}],
+            "wine_desktop_resolution": "1280x720",
         })
 
     @patch("pyra2yr.game.GameInstance.prepare_instance_directory")
@@ -160,6 +163,7 @@ class RuntimeTest(TestCase):
                     cmd = popen.call_args.args[0]
                     self.assertEqual(cmd[:7], prefix + ["run"])
                     self.assertIn(f"--name={name}-game-0", cmd)
+                    self.assertEqual(cmd[cmd.index("--wine-desktop-resolution") + 1], "1280x720")
                 self.assertEqual([c.args[0][:7] for c in run.call_args_list],
                                  [prefix + [op] for op in ("up", "run", "down")])
                 for call in run.call_args_list:
