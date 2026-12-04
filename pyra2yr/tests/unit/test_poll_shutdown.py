@@ -2,7 +2,7 @@ import asyncio
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import Mock
 
-from pyra2yr.network import DualClient, WebSocketClient
+from pyra2yr.network import ClientClosedError, DualClient, WebSocketClient
 
 
 class PollShutdownTest(IsolatedAsyncioTestCase):
@@ -29,3 +29,13 @@ class PollShutdownTest(IsolatedAsyncioTestCase):
         await asyncio.wait_for(client.stop(), 1)
         self.assertTrue(client._poll_task.cancelled())
         self.assertIsNone(conn.task.result())
+
+    async def test_stop_after_peer_closed(self):
+        # _main_session releases the queues on a clean remote close (skipped score screen).
+        conn = WebSocketClient("ws://localhost")
+        conn.task = asyncio.create_task(asyncio.sleep(0))
+        await conn.task
+        conn.in_queue = conn.out_queue = None
+        with self.assertRaises(ClientClosedError):
+            await conn.send_message("")
+        await conn.close()

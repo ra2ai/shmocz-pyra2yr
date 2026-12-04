@@ -41,11 +41,15 @@ class WebSocketClient:
         self.task = asyncio.create_task(async_log_exceptions(self.main()))
 
     async def close(self):
-        await self.in_queue.put(None)
-        await self.task
+        if self.in_queue is not None:
+            await self.in_queue.put(None)
+        if self.task is not None:
+            await self.task
 
     async def send_message(self, m: str) -> aiohttp.WSMessage:
         async with self._lock:
+            if self.in_queue is None or self.out_queue is None:
+                raise ClientClosedError("WebSocket connection closed")
             await self.in_queue.put(m)
             return await self.out_queue.get()
 
