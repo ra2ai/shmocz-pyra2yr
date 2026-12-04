@@ -175,6 +175,7 @@ class Manager:
                 # Await pending tasks
             except asyncio.exceptions.TimeoutError:
                 lg.error("Couldn't fetch result")
+                continue
             if not self.state.should_update(s):
                 continue
             self.state.sc.set_state(s)
