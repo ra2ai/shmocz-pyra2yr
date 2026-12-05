@@ -145,7 +145,7 @@ def get_compose_dict(
                     vnc_name,
                     vnc_image,
                     command=(
-                        f"sh -c 'Xvnc :{display_num} -depth 24 -geometry $$RESOLUTION -br "
+                        f"sh -c 'exec Xvnc :{display_num} -depth 24 -geometry $$RESOLUTION -br "
                         f"-rfbport={player_vnc_port} "
                         "-SecurityTypes None -AcceptSetDesktopSize=off'"
                     ),
