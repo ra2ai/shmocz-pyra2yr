@@ -35,6 +35,23 @@ If you are not using Syringe, patch `gamemd-spawn.exe` according to the [ra2yrcp
 
 See `pyra2yr/examples/basic_usage.py` files for example usage.
 
+### VNC GPU Acceleration
+
+With a local rootful Linux Docker engine, `pyra2yr` automatically maps an available Intel or AMD DRM render node into Wine and Xvnc. Without a suitable local device, no GPU is mapped. Direct X11 is unchanged.
+
+Set `vnc_render_node` in the game configuration:
+
+- Omitted or `auto`: detect a compatible host DRM render node; run without GPU passthrough if none is available.
+- A path such as `/dev/dri/renderD128` (`Path` in Python): map that DRM render character device.
+- `null` (`None` in Python): disable GPU passthrough without probing Docker or DRM devices.
+
+Check Xvnc and Mesa without launching the game:
+
+```bash
+bash scripts/check_gpu/run.sh             # Check each DRM render node
+bash scripts/check_gpu/run.sh --software  # Check without a mapped GPU
+```
+
 ## Tests
 
 In a suitable python environment, run:

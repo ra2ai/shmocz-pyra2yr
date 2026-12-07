@@ -7,7 +7,9 @@ RUN \
 	bash \
 	python3 \
 	python3-pip \
-	wine32
+	wine32 \
+	libgl1-mesa-dri:i386 \
+	libglx-mesa0:i386
 
 # In new distros, wine has removed the /usr/bin/wineserver launcher.
 # Restore it here, so it can be found in PATH.

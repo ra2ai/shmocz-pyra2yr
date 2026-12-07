@@ -84,6 +84,8 @@ class ComposeService:
     working_dir: str = None
     volumes: list[str] = field(default_factory=list)
     ipc: str = None
+    devices: list[str] = field(default_factory=list)
+    group_add: list[str] = field(default_factory=list)
 
     def to_dict(self):
         d = asdict(self)

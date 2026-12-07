@@ -10,6 +10,7 @@ from google.protobuf.json_format import MessageToJson, ParseDict, ParseError
 from ra2yrproto import commands_yr
 from pyra2yr.util import read_file, write_file
 from pyra2yr.docker import Docker, ComposeService
+from pyra2yr.gpu import VncRenderNode, resolve_vnc_render_node
 
 try:
     # pylint: disable=ungrouped-imports
@@ -79,6 +80,7 @@ def get_compose_dict(
     bind_host: str = None,
     dynamic_ws_ports: bool = False,
     vnc_resolution: str = DEFAULT_VNC_RESOLUTION,
+    vnc_render_node: str | Path | None = None,
 ) -> dict:
     """Generate docker-compose dict for game instances.
 
@@ -110,6 +112,8 @@ def get_compose_dict(
         Only applies when using VNC (x11_socket is None)
     x11_socket : Path
         Path to X11 socket for direct display passthrough (no VNC)
+    vnc_render_node : str or Path or None
+        Resolved DRM device path to map into Wine and Xvnc, or None for no mapping (by default).
 
     Returns
     -------
@@ -122,6 +126,8 @@ def get_compose_dict(
     game_deps = []
     game_volumes = [".:/home/user/project"]
     game_ipc = None
+    devices = []
+    groups = []
 
     if x11_socket is not None and not x11_socket.exists():
         raise RuntimeError(f"X11 socket path doesn't exist: {x11_socket}")
@@ -131,6 +137,14 @@ def get_compose_dict(
         game_ipc = "host"
 
     if use_vnc:
+        render_option = ""
+        if vnc_render_node is not None:
+            node = Path(vnc_render_node)
+            if not re.fullmatch(r"/dev/dri/renderD\d+", str(node)) or not node.is_char_device():
+                raise RuntimeError(f"Invalid vnc_render_node: {node}. Choose a DRM render node or null.")
+            devices = [f"{node}:{node}"]
+            groups = [str(node.stat().st_gid)]
+            render_option = f" -rendernode {node} "
         for i in range(len(ws_ports) if separate_vnc_desktop else 1):
             vnc_name = f"vnc-{i}"
             novnc_name = f"novnc-{i}"
@@ -150,11 +164,13 @@ def get_compose_dict(
                     vnc_image,
                     command=(
                         f"sh -c 'exec Xvnc :{display_num} -depth 24 -geometry $$RESOLUTION -br "
-                        f"-rfbport={player_vnc_port} "
+                        f"{render_option} -rfbport={player_vnc_port} "
                         "-SecurityTypes None -AcceptSetDesktopSize=off'"
                     ),
                     network_mode="service:tunnel",
                     environment={"RESOLUTION": vnc_resolution},
+                    devices=devices,
+                    group_add=groups,
                 ),
                 ComposeService(
                     novnc_name,
@@ -208,6 +224,8 @@ def get_compose_dict(
             cap_add=["SYS_PTRACE"],
             environment={"DISPLAY": ":1"},
             ipc=game_ipc,
+            devices=devices,
+            group_add=groups,
         ),
     ])
 
@@ -315,6 +333,7 @@ class MultiGameInstanceConfig:
     dynamic_ws_ports: bool = False
     vnc_resolution: str = DEFAULT_VNC_RESOLUTION
     wine_desktop_resolution: str = DEFAULT_WINE_DESKTOP_RESOLUTION
+    vnc_render_node: VncRenderNode = "auto"
 
     @property
     def compose_file(self):
@@ -348,6 +367,8 @@ class MultiGameInstanceConfig:
                 args[k] = ScenarioConfig.from_dict(v)
             elif k == "ra2yrcpp_config" and v is None:
                 continue
+            elif k == "vnc_render_node":
+                args[k] = v if v is None or v == "auto" else Path(v)
             else:
                 args[k] = fld[k](v)
         return cls(**args)
@@ -633,6 +654,9 @@ class Game:
         # This needs to be generated dynamically to properly set port numbers
         c = self.cfg.compose_file
         ws_ports = [p.ws_port for p in self.human_players]
+        render_node = None
+        if self.cfg.backend == "docker" and self.cfg.x11_socket is None:
+            render_node = resolve_vnc_render_node(self.cfg.vnc_render_node)
         D = get_compose_dict(
             ws_ports,
             container_image=self.cfg.container_image,
@@ -647,6 +671,7 @@ class Game:
             novnc_port=self.cfg.novnc_port,
             dynamic_ws_ports=self.cfg.dynamic_ws_ports,
             vnc_resolution=self.cfg.vnc_resolution,
+            vnc_render_node=render_node,
         )
         tmp = c.with_suffix(".tmp")
         write_file(tmp, dump(D, Dumper=Dumper))

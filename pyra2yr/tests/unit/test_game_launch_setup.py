@@ -1,9 +1,11 @@
 import json
 import runpy
+import stat
 import subprocess
 from configparser import ConfigParser
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
@@ -16,6 +18,7 @@ from pyra2yr.game import (
     get_compose_dict,
     teardown_project,
 )
+from pyra2yr.gpu import resolve_vnc_render_node
 
 
 class RuntimeTest(TestCase):
@@ -66,6 +69,7 @@ class RuntimeTest(TestCase):
             "scenario": {"map_path": "unused"},
             "players": [{"name": "p", "color": "Red", "side": 0, "location": 0, "ws_port": 14521}],
             "ra2yrcpp_config": "shared.json",
+            "vnc_render_node": None,
         }), 0)
         game.instance_dir.mkdir(parents=True)
         return game, Path(tmp) / "shared.json", game.instance_dir / "ra2yrcpp.json"
@@ -146,6 +150,7 @@ class RuntimeTest(TestCase):
             "scenario": {"map_path": "unused"}, "game_data_directory": Path(tmp) / "data",
             "players": [{"name": "p", "color": "Red", "side": 0, "location": 0, "ws_port": 14521}],
             "wine_desktop_resolution": "1280x720",
+            "vnc_render_node": None,
         })
 
     @patch("pyra2yr.game.GameInstance.prepare_instance_directory")
@@ -255,3 +260,86 @@ class RuntimeTest(TestCase):
             p["location"] = 0
         with self.assertRaisesRegex(RuntimeError, "location"):
             MultiGameInstanceConfig.from_dict({"scenario": scenario, "players": players})
+
+    def test_vnc_render_node_mapping(self):
+        node = Path("/dev/dri/renderD129")
+        args = ([14521, 14522], "game")
+        with (
+            patch.object(Path, "is_char_device", return_value=True),
+            patch.object(Path, "stat", return_value=SimpleNamespace(st_gid=123)),
+        ):
+            services = get_compose_dict(
+                *args, separate_vnc_desktop=True, vnc_render_node=node
+            )["services"]
+        for name, service in services.items():
+            if name in ("game", "vnc-0", "vnc-1"):
+                self.assertEqual(service["devices"], [f"{node}:{node}"])
+                self.assertEqual(service["group_add"], ["123"])
+            else:
+                self.assertNotIn("devices", service)
+                self.assertNotIn("group_add", service)
+        self.assertIn(f"-rendernode {node}", services["vnc-1"]["command"])
+        software = get_compose_dict(*args, vnc_render_node=None)["services"]
+        self.assertNotIn("-rendernode", software["vnc-0"]["command"])
+        self.assertTrue(all("devices" not in service for service in software.values()))
+        self.assertTrue(all("group_add" not in service for service in software.values()))
+        with self.assertRaisesRegex(RuntimeError, "vnc_render_node"):
+            get_compose_dict(*args, vnc_render_node="/dev/null")
+
+    @patch("pyra2yr.gpu.sys.platform", "linux")
+    @patch("pyra2yr.gpu._docker_output", return_value="linux\nUbuntu\n[]")
+    def test_auto_vnc_render_node_only_maps_for_local_docker(self, docker_output):
+        nodes = [Path("/dev/dri/renderD128"), Path("/dev/dri/renderD129")]
+        with (
+            patch.object(Path, "glob", return_value=nodes),
+            patch.object(
+                Path, "stat", return_value=SimpleNamespace(st_mode=stat.S_IFCHR | 0o660)
+            ),
+            patch.object(
+                Path, "readlink", side_effect=[Path("nvidia"), Path("amdgpu")] * 2
+            ),
+            patch.dict(
+                "os.environ", {"DOCKER_HOST": "unix:///var/run/docker.sock"}, clear=True
+            ),
+        ):
+            self.assertEqual(resolve_vnc_render_node("auto"), nodes[1])
+            with patch.dict("os.environ", {"DOCKER_HOST": "ssh://remote"}):
+                self.assertIsNone(resolve_vnc_render_node("auto"))
+        docker_output.assert_called_once()
+
+    def test_vnc_render_node_config(self):
+        node = Path("/dev/dri/renderD129")
+        for options, expected in (
+            ({}, "auto"),
+            ({"vnc_render_node": "auto"}, "auto"),
+            ({"vnc_render_node": None}, None),
+            ({"vnc_render_node": str(node)}, node),
+        ):
+            with self.subTest(options=options):
+                cfg = MultiGameInstanceConfig.from_dict({
+                    "scenario": {"map_path": "unused"}, "players": [], **options,
+                })
+                self.assertEqual(cfg.vnc_render_node, expected)
+
+    @patch("pyra2yr.gpu.sys.platform", "linux")
+    @patch("pyra2yr.gpu._docker_output")
+    def test_explicit_vnc_render_node_skips_discovery(self, docker_output):
+        node = Path("/dev/dri/renderD129")
+        with patch.object(Path, "glob") as glob:
+            self.assertIs(resolve_vnc_render_node(node), node)
+            self.assertIsNone(resolve_vnc_render_node(None))
+        glob.assert_not_called()
+        docker_output.assert_not_called()
+
+    @patch("pyra2yr.gpu.sys.platform", "linux")
+    @patch("pyra2yr.gpu._docker_output")
+    def test_auto_vnc_render_node_without_compatible_device(self, docker_output):
+        node = Path("/dev/dri/renderD128")
+        with (
+            patch.object(Path, "glob", return_value=[node]) as glob,
+            patch.object(Path, "stat", return_value=SimpleNamespace(st_mode=stat.S_IFCHR | 0o600)),
+            patch.object(Path, "readlink", return_value=Path("amdgpu")),
+        ):
+            self.assertIsNone(resolve_vnc_render_node("auto"))
+        glob.assert_called_once_with("renderD*")
+        docker_output.assert_not_called()
