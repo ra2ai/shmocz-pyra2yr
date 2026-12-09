@@ -43,8 +43,8 @@ def teardown_project(project_directory: Path, *, output=None):
     compose_file = Path(project_directory).resolve() / COMPOSE_FILENAME
     if not compose_file.is_file():
         raise FileNotFoundError(f"Missing Compose file: {compose_file}")
-    prun(Docker.compose([compose_file]) + ["down", "--remove-orphans", "-t", "1"],
-         check=True, timeout=30, stdout=output, stderr=output)
+    prun(Docker.compose([compose_file]) + ["down", "--remove-orphans", "-t", "10"],
+         check=True, timeout=40, stdout=output, stderr=output)
 
 
 def get_game_uid(compose_file: Path):
@@ -217,7 +217,6 @@ def get_compose_dict(
             "game",
             container_image,
             network_mode="service:tunnel",
-            stop_signal="SIGKILL",
             volumes=game_volumes,
             working_dir="/home/user/project",
             depends_on=game_deps,

@@ -1,5 +1,6 @@
 import json
 import runpy
+import signal
 import stat
 import subprocess
 from configparser import ConfigParser
@@ -20,11 +21,12 @@ from pyra2yr.game import (
 )
 from pyra2yr.gpu import resolve_vnc_render_node
 
+RUNNER = Path(__file__).resolve().parents[3] / "scripts/run-gamemd.py"
+
 
 class RuntimeTest(TestCase):
     def test_overlay_is_per_instance_and_reversible(self):
-        helper = Path(__file__).resolve().parents[3] / "scripts/run-gamemd.py"  # pyra2yr/scripts/run-gamemd.py
-        create_symlinks = runpy.run_path(str(helper))["create_symlinks"]
+        create_symlinks = runpy.run_path(str(RUNNER))["create_symlinks"]
         with TemporaryDirectory() as tmp:
             data, overlay, instance = (Path(tmp) / p for p in ("data", "overlay", "instance"))
             for path in (data, overlay, instance):
@@ -123,8 +125,8 @@ class RuntimeTest(TestCase):
 
             teardown_project(alias, output=subprocess.DEVNULL)
             run.assert_called_once_with(
-                ["docker", "compose", "-p", name, "-f", compose_file, "down", "--remove-orphans", "-t", "1"],
-                check=True, timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                ["docker", "compose", "-p", name, "-f", compose_file, "down", "--remove-orphans", "-t", "10"],
+                check=True, timeout=40, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
 
     @patch("pyra2yr.game.GameInstance.start")
@@ -174,7 +176,7 @@ class RuntimeTest(TestCase):
                                  [prefix + [op] for op in ("up", "run", "down")])
                 for call in run.call_args_list:
                     self.assertGreater(call.kwargs["timeout"], 0)
-                self.assertEqual(run.call_args.args[0], prefix + ["down", "--remove-orphans", "-t", "1"])
+                self.assertEqual(run.call_args.args[0], prefix + ["down", "--remove-orphans", "-t", "10"])
                 run.reset_mock()
                 popen.reset_mock()
 
@@ -344,3 +346,54 @@ class RuntimeTest(TestCase):
             self.assertIsNone(resolve_vnc_render_node("auto"))
         glob.assert_called_once_with("renderD*")
         docker_output.assert_not_called()
+
+    def test_syringe_discovers_delayed_game_and_tracks_only_live_pid(self):
+        runner = runpy.run_path(str(RUNNER))
+        missing = subprocess.CalledProcessError(1, "pgrep")
+        states = ["7 (game) Z", "8 (game) S", "8 (game) R", "8 (game) Z"]
+        for status in (0, 1, None):
+            with (
+                self.subTest(syringe_status=status),
+                patch("subprocess.Popen") as popen,
+                patch("subprocess.check_output", side_effect=[missing, "7 8"]) as pgrep,
+                patch.object(Path, "read_text", side_effect=states) as read_stat,
+                patch("time.sleep"),
+            ):
+                popen.return_value.poll.return_value = status
+                runner["run_syringe"]("game", runner["StopRequest"]())
+                popen.return_value.poll.assert_called()
+                pgrep.assert_called_with(["pgrep", "-x", "gamemd[.]exe"], text=True)
+                self.assertEqual(pgrep.call_count, 2)
+                self.assertEqual(read_stat.call_count, 4)
+
+    def test_syringe_launch_deadline_does_not_depend_on_syringe_exit(self):
+        runner = runpy.run_path(str(RUNNER))
+        for status in (0, None):
+            with (
+                self.subTest(syringe_status=status),
+                patch("subprocess.Popen") as popen,
+                patch("subprocess.check_output", return_value="") as pgrep,
+                patch("time.monotonic", side_effect=[10, 10, 11, 12]),
+                patch("time.sleep"),
+            ):
+                popen.return_value.poll.return_value = status
+                with self.assertRaisesRegex(RuntimeError, "gamemd failed to launch"):
+                    runner["run_syringe"]("game", runner["StopRequest"](), timeout=2)
+                self.assertEqual(pgrep.call_count, 2)
+
+    def test_stop_during_syringe_discovery_waits_for_game_exit(self):
+        runner = runpy.run_path(str(RUNNER))
+        stop = runner["StopRequest"]()
+        with (
+            patch("subprocess.Popen"),
+            patch("subprocess.check_output", side_effect=["", "", "8"]),
+            patch.object(Path, "read_text", side_effect=["8 (game) S", "8 (game) Z"]) as read_stat,
+            patch("time.sleep", side_effect=lambda _: stop.on_signal(signal.SIGTERM, None)),
+            patch("threading.Thread.start", runner["Thread"].run),
+            patch("subprocess.run") as run,
+        ):
+            runner["run_syringe"]("game", stop)
+            run.assert_called_once_with(
+                ["wine", "rundll32", "libra2yrcpp.dll,exit_game@16", "gamemd.exe"], cwd="game", check=True
+            )
+            self.assertEqual(read_stat.call_count, 2)

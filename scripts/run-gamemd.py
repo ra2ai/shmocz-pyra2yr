@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-import shutil
-import time
-import os
-import subprocess
 import argparse
-import traceback
-import datetime as dt
-from pathlib import Path
 import logging
+import os
+import shutil
+import signal
+import subprocess
+import time
+import traceback
+from pathlib import Path
+from threading import Thread
+
+EXIT_HELPER_ENTRY = "exit_game@16"
 
 # TODO: handle missing entries
 FILE_PATHS = """\
@@ -126,49 +129,99 @@ def prepare_wine_prefix(wineprefix_dir: Path, wine_desktop_resolution: str):
     )
     try:
         for c in cmds:
-            r = prun(c, check=True)
-    except Exception as e:
+            prun(c, check=True)
+    except Exception:
         logging.error("%s", traceback.format_exc())
         shutil.rmtree(wineprefix_dir)
         raise
 
 
-def find_pid(program_name):
+def _pid_alive(pid: int) -> bool:
     try:
-        pgrep_output = subprocess.check_output(["pgrep", "-f", program_name], text=True)
-        pids = [int(pid) for pid in pgrep_output.split()]
-        if len(pids) > 1:
-            logging.warning("Ambiguous pids: %s", pids)
-        return pids[0] if len(pids) == 1 else None
-    except subprocess.CalledProcessError:
-        logging.warning("couldn't find pid %s", program_name)
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return False
+    _, _, rest = stat.rpartition(")")
+    fields = rest.split()
+    return bool(fields) and fields[0] != "Z"
+
+
+def find_game_pid() -> int | None:
+    try:
+        output = subprocess.check_output(["pgrep", "-x", "gamemd[.]exe"], text=True)
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode != 1:
+            raise
         return None
+    pids = [pid for raw in output.split() if _pid_alive(pid := int(raw))]
+    if len(pids) > 1:
+        logging.getLogger(__name__).warning("Ambiguous pids: %s", pids)
+    return pids[0] if len(pids) == 1 else None
 
 
-def run_syringe(program, cwd=None, timeout=20.0, cpu_slot=0):
+def request_graceful_exit(cwd):
+    try:
+        prun(
+            ["wine", "rundll32", f"libra2yrcpp.dll,{EXIT_HELPER_ENTRY}", "gamemd.exe"],
+            cwd=cwd,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        logging.getLogger(__name__).exception("Graceful exit helper failed")
+
+
+class StopRequest:
+    def __init__(self):
+        self.requested = False
+        self.sent = False
+
+    def on_signal(self, _signum, _frame):
+        self.requested = True
+
+    def send_if_requested(self, cwd):
+        if self.requested and not self.sent:
+            self.sent = True
+            # Keep discovering the game PID while the helper waits for a window.
+            Thread(target=request_graceful_exit, args=(cwd,)).start()
+
+
+def run_syringe(cwd, stop: StopRequest, cpu_slot=0, timeout=20.0):
     # Ares pins every process to CPU 0 by default. Give each seat one Wine CPU.
     cpu = cpu_slot % min(32, len(os.sched_getaffinity(0)))
-    cmdline = ["wine", "Syringe.exe", program + " ", "-SPAWN", "-CD", "-LOG", f"-AFFINITY:{1 << cpu}"]
-    subprocess.run(cmdline, cwd=cwd)
-    deadline = dt.datetime.now() + dt.timedelta(seconds=timeout)
-    while dt.datetime.now() < deadline:
-        pid = find_pid(program)
+    cmdline = ["wine", "Syringe.exe", "gamemd.exe ", "-SPAWN", "-CD", "-LOG", f"-AFFINITY:{1 << cpu}"]
+    deadline = time.monotonic() + timeout
+    syringe = subprocess.Popen(cmdline, cwd=cwd)
+    pid = None
+    while True:
+        syringe.poll()  # Reap Syringe independently of the game lifetime.
+        stop.send_if_requested(cwd)
         if pid is not None:
-            break
-        time.sleep(0.5)
-    if pid is None:
-        raise RuntimeError("gamemd failed to launch")
-    # Wait until process exits
-    try:
-        while os.path.exists(f"/proc/{pid}"):
-            time.sleep(0.5)
-    except KeyboardInterrupt:
-        pass
+            if not _pid_alive(pid):
+                return
+        elif time.monotonic() >= deadline:
+            if stop.requested:
+                return
+            raise RuntimeError("gamemd failed to launch")
+        else:
+            pid = find_game_pid()
+        time.sleep(0.2)
 
 
 def run_gamemd(a):
+    stop = StopRequest()
+    previous = {sig: signal.signal(sig, stop.on_signal) for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        _launch(a, stop)
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
+def _launch(a, stop: StopRequest):
     os.environ["WINEPREFIX"] = str(a.wineprefix_dir.absolute())
     prepare_wine_prefix(a.wineprefix_dir, a.wine_desktop_resolution)
+    if stop.requested:
+        return
     create_symlinks(a.instance_dir, a.game_data_dir, a.dll_directory)
     cwd = str(a.instance_dir.absolute())
 
@@ -176,9 +229,12 @@ def run_gamemd(a):
     aedebug = r"HKLM\Software\Microsoft\Windows NT\CurrentVersion\AeDebug"
     debugger = f'winedbg --minidump "Z:{cwd}/crash.mdmp" %ld %ld'
     for name, value in [("Debugger", debugger), ("Auto", "1")]:
+        if stop.requested:
+            return
         prun(["wine", "reg", "add", aedebug, "/v", name, "/d", value, "/f"], check=True)
 
-    run_syringe("gamemd.exe", cwd=cwd, cpu_slot=a.cpu_slot)
+    if not stop.requested:
+        run_syringe(cwd, stop, cpu_slot=a.cpu_slot)
 
 
 # TODO: Help string

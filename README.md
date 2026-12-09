@@ -31,6 +31,8 @@ Download and extract [ra2yrcpp](https://github.com/shmocz/ra2yrcpp/releases/down
 
 Games launch through `Syringe.exe` with `gamemd.exe`, yrpp-spawner, Phobos and Ares in the game data folder. Please check [CnCNet/cncnet-yr-client-package](https://github.com/CnCNet/cncnet-yr-client-package).
 
+Graceful Docker shutdown requires `libra2yrcpp.dll` with the `exit_game@16` export. With an older DLL, Docker can still force-stop the container after the 10-second grace period.
+
 ## Usage
 
 See `pyra2yr/examples/basic_usage.py` files for example usage.
