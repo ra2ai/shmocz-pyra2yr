@@ -168,6 +168,7 @@ class RuntimeTest(TestCase):
                     cmd = popen.call_args.args[0]
                     self.assertEqual(cmd[:7], prefix + ["run"])
                     self.assertIn(f"--name={name}-game-0", cmd)
+                    self.assertEqual(cmd[cmd.index("--cpu-slot") + 1], "0")
                     self.assertEqual(cmd[cmd.index("--wine-desktop-resolution") + 1], "1280x720")
                 self.assertEqual([c.args[0][:7] for c in run.call_args_list],
                                  [prefix + [op] for op in ("up", "run", "down")])

@@ -305,7 +305,6 @@ class ScenarioConfig:
 @dataclass
 class MultiGameInstanceConfig:
     scenario: ScenarioConfig
-    syringe_dlls: list = field(default_factory=list)
     # Either "docker" or "native"
     backend: str = "docker"
     base_directory: Path = Path("./test_instances")
@@ -315,11 +314,9 @@ class MultiGameInstanceConfig:
     ini_overrides: list[Path] = field(default_factory=list)
     players: list[PlayerEntry] = field(default_factory=list)
     protocol: ProtocolVersion = ProtocolVersion.zero
-    spawner_name: str = "gamemd-spawn-ra2yrcpp.exe"
     tunnel_address: str = "0.0.0.0"
     tunnel_port: int = 50000
     tunnel_duration: int = 3600
-    use_syringe: bool = False
     x11_socket: Path = None
     separate_vnc_desktop: bool = False
     dll_directory: Path = None
@@ -579,13 +576,11 @@ class GameInstance:
             self.instance_dir.relative_to(project),
             "-g",
             self.mcfg.docker_game_data,
-            "-s",
-            self.mcfg.spawner_name,
+            "--cpu-slot",
+            str(self.player_index),
             "--wine-desktop-resolution",
             self.mcfg.wine_desktop_resolution,
         ]
-        if self.mcfg.use_syringe:
-            cmd.extend(["--syringe", "--cpu-slot", str(self.player_index)])
 
         volumes = [(self.mcfg.game_data_directory.resolve(), f"{self.mcfg.docker_game_data}:ro")]
         if self.mcfg.dll_directory is not None:

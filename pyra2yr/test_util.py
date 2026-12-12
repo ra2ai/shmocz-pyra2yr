@@ -22,10 +22,8 @@ cfg_json = r"""
   "base_directory": "./test_instances",
   "game_data_directory": "../ra2yrcpp/maingame",
   "ini_overrides": ["./pyra2yr/data/cheap_items.ini"],
-  "spawner_name": "gamemd-spawn-ra2yrcpp.exe",
   "container_image": "shmocz/ra2yrcpp:latest",
   "protocol": "zero",
-  "syringe_dlls": [],
   "tunnel_address": "0.0.0.0",
   "tunnel_port": 50000,
   "dll_directory": "../ra2yrcpp-dlls",
@@ -344,8 +342,6 @@ class BaseGameTest(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def get_test_config(cls):
         cfg = MultiGameInstanceConfig.from_dict(json.loads(cfg_json))
-        if os.environ.get("USE_SYRINGE", None) is not None:
-            cfg.use_syringe = True
         if os.environ.get("USE_X11", False):
             cfg.x11_socket = Path(os.environ.get("X11_SOCKET", "/tmp/.X11-unix"))
         return cfg

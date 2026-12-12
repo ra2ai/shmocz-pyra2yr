@@ -9,11 +9,8 @@ import datetime as dt
 from pathlib import Path
 import logging
 
-NAME_SPAWNER = "gamemd-spawn.exe"
-NAME_SPAWNER_PATCHED = "gamemd-spawn-ra2yrcpp.exe"
-
 # TODO: handle missing entries
-FILE_PATHS = f"""\
+FILE_PATHS = """\
 BINKW32.DLL
 spawner.xdp
 ra2.mix
@@ -58,12 +55,6 @@ gamemd.exe
 Phobos.dll
 Ares.dll
 ares.mix
-{NAME_SPAWNER}\
-"""
-
-
-LIB_PATHS = f"""\
-{NAME_SPAWNER_PATCHED}
 libgcc_s_dw2-1.dll
 libra2yrcpp.dll
 libstdc++-6.dll
@@ -93,7 +84,7 @@ def create_symlinks(instance_dir: Path, game_data_dir: Path, dll_directory=None)
             p.unlink()
 
     sources = {name.lower(): (name, game_data_dir.absolute() / name)
-               for name in (FILE_PATHS + "\n" + LIB_PATHS).split()}
+               for name in FILE_PATHS.split()}
     if dll_directory is not None:
         for dll in dll_directory.iterdir():
             if dll.suffix.lower() == ".dll" and dll.is_file():
@@ -102,9 +93,6 @@ def create_symlinks(instance_dir: Path, game_data_dir: Path, dll_directory=None)
                 sources[key] = (name, dll.absolute())
     for name, src in sources.values():
         mklink(instance_dir / name, src)
-
-    # for p in self.cfg.syringe_dlls:
-    #     mklink(instance_dir / p, (self.game_data_dir / p).absolute())
 
 
 def registry_commands(wine_desktop_resolution: str):
@@ -190,10 +178,7 @@ def run_gamemd(a):
     for name, value in [("Debugger", debugger), ("Auto", "1")]:
         prun(["wine", "reg", "add", aedebug, "/v", name, "/d", value, "/f"], check=True)
 
-    if a.syringe:
-        run_syringe("gamemd.exe", cwd=cwd, cpu_slot=a.cpu_slot)
-    else:
-        subprocess.run(["wine", a.spawner_name, "-SPAWN"], cwd=cwd)
+    run_syringe("gamemd.exe", cwd=cwd, cpu_slot=a.cpu_slot)
 
 
 # TODO: Help string
@@ -206,8 +191,6 @@ def parse_args():
     a.add_argument("-i", "--instance-dir", type=Path)
     a.add_argument("-g", "--game-data-dir", type=Path)
     a.add_argument("--dll-directory", type=Path, help="Overlay top-level DLLs for this instance")
-    a.add_argument("-s", "--spawner-name", type=str)
-    a.add_argument("-S", "--syringe", help="Use syringe", action="store_true")
     a.add_argument("--cpu-slot", type=int, default=0, help="Seat index for Ares CPU affinity")
     a.add_argument("--wine-desktop-resolution", default="1024x768",
                    help="Wine desktop size for new prefixes in WIDTHxHEIGHT pixels, 1024x768 by default")

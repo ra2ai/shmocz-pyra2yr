@@ -29,7 +29,7 @@ Docker Compose is required to launch games. The launcher generates a separate `d
 
 Download and extract [ra2yrcpp](https://github.com/shmocz/ra2yrcpp/releases/download/latest/ra2yrcpp.zip) outside the game data folder. In the game configuration, set `dll_directory` to the folder that directly contains the extracted DLLs. Each game instance uses those DLLs in preference to same-named DLLs (case-insensitive) in the game data folder, without modifying any original game files.
 
-If you are not using Syringe, patch `gamemd-spawn.exe` according to the [ra2yrcpp instructions](https://github.com/shmocz/ra2yrcpp#usage).
+Games launch through `Syringe.exe` with `gamemd.exe`, yrpp-spawner, Phobos and Ares in the game data folder. Please check [CnCNet/cncnet-yr-client-package](https://github.com/CnCNet/cncnet-yr-client-package).
 
 ## Usage
 
@@ -62,7 +62,6 @@ python -m unittest
 
 Various environment variables are accepted:
 
-- `USE_SYRINGE` if defined, use Syringe instead of legacy spawner. Assumes `Syringe.exe` is in game data folder.
 - `USE_X11` (Linux only) Use host X server instead of VNC by exposing `/tmp/.X11-unix` to container.
 - `X11_SOCKET` (Linux only) is `USE_X11` is defined alternative path to X server socket.
 
@@ -72,7 +71,7 @@ Various environment variables are accepted:
 For example:
 
 ```bash
-USE_SYRINGE=y USE_X11=y python -m unittest
+USE_X11=y python -m unittest
 ```
 
 Don't forget to modify `game_data_directory` in "pyra2yr/test_util.py" if your game data folder is not "../ra2yrcpp/maingame".
