@@ -4,76 +4,54 @@ Python interface for ra2yrcpp.
 
 ## Installation
 
-### Method 1: Install pre-built wheel using pip
-
-Install a pre-built wheel:
-```bash
-pip install -U https://github.com/shmocz/pyra2yr/releases/download/v0.3.0/pyra2yr-0.3.0-py3-none-any.whl
-```
-
-### Method 2: Install with poetry
-
-TODO
-
-## Setup
-
-Build the the following images with their default names from the repository root:
+Requires Python 3.11+, `protoc` 25.1 on `PATH` and a local protocol (`ra2yrproto`) checkout. From the repository root, install the bindings first:
 
 ```bash
-docker build -f docker/vnc.Dockerfile    -t shmocz/vnc:latest            ./
-docker build -f docker/tunnel.Dockerfile -t shmocz/pycncnettunnel:latest ./
-docker build -f docker/Dockerfile        -t shmocz/pyra2yr:latest        ./
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ../ra2yrproto
+python -m pip install .
 ```
 
-Docker Compose is required to launch games. The launcher generates a separate `docker-compose.instance.yml` for each run.
+For development, replace the last command with `python -m pip install -e '.[dev]'`.
+Run `darker --check --diff --isort --lint pylint pyra2yr scripts` to check changes since `HEAD` with the CI tools.
+Run `python -m pytest -q pyra2yr/tests/unit` with the protocol and without Docker, DLLs or game data.
 
-Download and extract [ra2yrcpp](https://github.com/shmocz/ra2yrcpp/releases/download/latest/ra2yrcpp.zip) outside the game data folder. In the game configuration, set `dll_directory` to the folder that directly contains the extracted DLLs. Each game instance uses those DLLs in preference to same-named DLLs (case-insensitive) in the game data folder, without modifying any original game files.
+After schema changes, reinstall `ra2yrproto` and rebuild the DLLs from the same checkout.
 
-Games launch through `Syringe.exe` with `gamemd.exe`, yrpp-spawner, Phobos and Ares in the game data folder. Please check [CnCNet/cncnet-yr-client-package](https://github.com/CnCNet/cncnet-yr-client-package).
+## Game Setup
 
-Graceful Docker shutdown requires `libra2yrcpp.dll` with the `exit_game@16` export. With an older DLL, Docker can still force-stop the container after the 10-second grace period.
+Install Docker with Compose. Build Wine, VNC and the `pycncnettunnel` relay (requires `--duration` support):
 
-## Usage
+```bash
+docker build -f docker/Dockerfile -t shmocz/pyra2yr:latest .
+docker build -f docker/vnc.Dockerfile -t shmocz/vnc:latest .
+docker build -t shmocz/pycncnettunnel:latest ../pycncnettunnel
+```
 
-See `pyra2yr/examples/basic_usage.py` files for example usage.
+[Build the DLLs](https://github.com/shmocz/ra2yrcpp#build-with-docker-recommended) using the same `ra2yrproto` checkout as Python.
+
+The [example](pyra2yr/examples/basic_usage.py) and live tests use these paths from [test_util.py](pyra2yr/test_util.py):
+
+- `game_data_directory` (`../ra2yrcpp/maingame`): Yuri's Revenge with `ra2md.mix`, `gamemd.exe`, `Syringe.exe`, [yrpp-spawner, Phobos and Ares](https://github.com/CnCNet/cncnet-yr-client-package).
+- `dll_directory` (`../ra2yrcpp-dlls`): `libra2yrcpp.dll` and `zlib1.dll` from `../ra2yrcpp/cbuild/mingw-w64-i686-Release/pkg/bin`. Keep these outside the game data.
+
+Under `[Options]` in `RA2MD.ini`, set `DisableEdgeScrolling=True` and `SkipScoreScreen=False`.
+
+## Example and Live Tests
+
+Check `docker ps` first. The ports are fixed, so run only one game at a time.
+
+```bash
+python -m pyra2yr.examples.basic_usage
+env -u USE_X11 python -m pytest -q pyra2yr/tests  # Full suite, requires development installation
+```
+
+On Linux, any nonempty `USE_X11` value (even `False`) enables host X11 instead of VNC. `X11_SOCKET` overrides `/tmp/.X11-unix`.
 
 ### VNC GPU Acceleration
 
-With a local rootful Linux Docker engine, `pyra2yr` automatically maps an available Intel or AMD DRM render node into Wine and Xvnc. Without a suitable local device, no GPU is mapped. Direct X11 is unchanged.
+With local rootful Docker on Linux, `vnc_render_node` defaults to `auto` (use an Intel or AMD GPU if available).
+Set a path such as `/dev/dri/renderD128` to select a device or `null` to disable passthrough.
 
-Set `vnc_render_node` in the game configuration:
-
-- Omitted or `auto`: detect a compatible host DRM render node; run without GPU passthrough if none is available.
-- A path such as `/dev/dri/renderD128` (`Path` in Python): map that DRM render character device.
-- `null` (`None` in Python): disable GPU passthrough without probing Docker or DRM devices.
-
-Check Xvnc and Mesa without launching the game:
-
-```bash
-bash scripts/check_gpu/run.sh             # Check each DRM render node
-bash scripts/check_gpu/run.sh --software  # Check without a mapped GPU
-```
-
-## Tests
-
-In a suitable python environment, run:
-
-```bash
-python -m unittest
-```
-
-Various environment variables are accepted:
-
-- `USE_X11` (Linux only) Use host X server instead of VNC by exposing `/tmp/.X11-unix` to container.
-- `X11_SOCKET` (Linux only) is `USE_X11` is defined alternative path to X server socket.
-
-> [!NOTE]
-> Any value will enable a boolean setting, even values like `no`, `False` and `n`.
-
-For example:
-
-```bash
-USE_X11=y python -m unittest
-```
-
-Don't forget to modify `game_data_directory` in "pyra2yr/test_util.py" if your game data folder is not "../ra2yrcpp/maingame".
+Run `bash scripts/check_gpu/run.sh` to check each render node or add `--software` to test without a GPU.
