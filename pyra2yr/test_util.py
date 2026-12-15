@@ -22,7 +22,6 @@ cfg_json = r"""
   "base_directory": "./test_instances",
   "game_data_directory": "../ra2yrcpp/maingame",
   "ini_overrides": ["./pyra2yr/data/cheap_items.ini"],
-  "container_image": "shmocz/ra2yrcpp:latest",
   "protocol": "zero",
   "tunnel_address": "0.0.0.0",
   "tunnel_port": 50000,
