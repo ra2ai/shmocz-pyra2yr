@@ -220,9 +220,8 @@ class ManagerUtil:
         )
 
     async def add_event(self, e: ra2yr.Event):
-        return await self.manager.run(
-            self.make_command(commands_yr.AddEvent(), event=e)
-        )
+        """Queue a raw event. Check later state for ignored or unintended effects."""
+        return await self.manager.run(commands_yr.AddEvent(event=e))
 
     async def unit_order(
         self,
