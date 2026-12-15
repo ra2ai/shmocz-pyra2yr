@@ -5,7 +5,6 @@
 !/scripts/**
 !.gitignore
 !.pylintrc
-!build.sh
 !LICENSE
 !pyproject.toml
 !README.md

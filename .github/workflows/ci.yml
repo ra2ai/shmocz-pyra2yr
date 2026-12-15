@@ -1,0 +1,27 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+      - run: python -m pip install '.[dev]'
+      - name: Check changed Python lines with Black, isort and Pylint
+        run: |
+          base=${{ github.event.pull_request.base.sha || github.event.before }}
+          # New branches and force pushes may have no previous commit in the checkout.
+          if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            base="origin/$(jq -r .repository.default_branch "$GITHUB_EVENT_PATH")..."
+          fi
+          darker --revision "$base" --check --diff --isort --lint pylint pyra2yr scripts
