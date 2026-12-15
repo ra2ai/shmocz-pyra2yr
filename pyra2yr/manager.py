@@ -7,6 +7,7 @@ from typing import Any, Iterable
 
 from ra2yrproto import commands_game, commands_yr, core, ra2yr
 
+from pyra2yr import commands
 from pyra2yr.network import DualClient, logged_task
 from pyra2yr.state_manager import StateManager
 from pyra2yr.util import Clock
@@ -375,11 +376,9 @@ class ManagerUtil:
     async def produce_order(
         self,
         object_type: ra2yr.ObjectTypeClass,
-        action: ra2yr.ProduceAction = None,
+        action: ra2yr.ProduceAction = ra2yr.PRODUCE_ACTION_BEGIN,
     ) -> core.CommandResult:
-        return await self.run_command(
-            commands_game.ProduceOrder(object_type=object_type, action=action)
-        )
+        return await self.run_command(commands.produce_order(object_type, action))
 
     async def sell(self, objects: list[ra2yr.Object]):
         return await self.unit_order(objects=objects, action=ra2yr.UNIT_ACTION_SELL)
